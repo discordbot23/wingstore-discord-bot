@@ -411,6 +411,12 @@ def add_registration_times(
     )
 
 
+def has_check_out(value: str) -> bool:
+    return str(value or "").strip().casefold() not in {
+        "", "-", "–", "—", "pending", "pendiente", "no check-out", "sin salida",
+    }
+
+
 def find_open_workday(
     records: list[list[str]],
     employee_id: str,
@@ -429,12 +435,12 @@ def find_open_workday(
 
         recorded_employee_id = normalized[1].strip()
         check_in_time = normalized[2].strip()
-        check_out_time = normalized[3].strip()
+        check_out_time = normalized[3]
 
         if (
             recorded_employee_id == employee_id
             and check_in_time
-            and not check_out_time
+            and not has_check_out(check_out_time)
         ):
             return row_number, normalized
 
@@ -566,7 +572,7 @@ def workday_summary(
     midnight = datetime.combine(day, clock_time.min, VENEZUELA_TIMEZONE).astimezone(timezone.utc)
     intervals = [(max(start, midnight), end)]
     for previous in records[1:]:
-        if len(previous) < 4 or previous[1].strip() != employee_id or not previous[3].strip():
+        if len(previous) < 4 or previous[1].strip() != employee_id or not has_check_out(previous[3]):
             continue
         previous_start = workday_start(previous)
         if previous_start is None:
@@ -1455,7 +1461,10 @@ def build_check_in_embed(
         embed.add_field(name="\u200b", value="\u200b", inline=False)
         embed.add_field(
             name="⚠️ Previous Workday Still Open",
-            value=f"{incident['previous_date']} · {incident['previous_time']}",
+            value=(
+                f"No Check Out was recorded for {incident['previous_date']} "
+                f"· {incident['previous_time']}. Please contact Human Resources."
+            ),
             inline=False,
         )
 
@@ -1545,24 +1554,25 @@ class WorkActivityModal(discord.ui.Modal):
                     employee_zone,
                 )
 
-            await send_mascot_card(
-                interaction.followup.send,
-                embed=build_check_in_embed(
-                    self.employee_id,
-                    registered_at,
-                    incident,
-                    employee_zone,
-                ),
-                ephemeral=True,
-            )
-
-            if incident:
-                await notify_human_resources(
-                    interaction,
-                    incident,
-                    registered_at,
-                    employee_zone,
+            try:
+                await send_mascot_card(
+                    interaction.followup.send,
+                    embed=build_check_in_embed(
+                        self.employee_id,
+                        registered_at,
+                        incident,
+                        employee_zone,
+                    ),
+                    ephemeral=True,
                 )
+            finally:
+                if incident:
+                    await notify_human_resources(
+                        interaction,
+                        incident,
+                        registered_at,
+                        employee_zone,
+                    )
 
         except Exception:
             logger.exception(
@@ -2163,14 +2173,16 @@ async def panel(ctx: commands.Context) -> None:
         check_out,
         accent_color=WINGS_NAVY,
     )
-    champions = discord.ui.Container(
+    area_of_the_month = discord.ui.Container(
         discord.ui.Section(
             discord.ui.TextDisplay(
-                "-# NOVEMBER BENEFITS \n"
-                "### Play Us League Champions\n"
-                "**Arturo Pérez** · **Renny Ramírez**\n"
-                "**Gabriel Pérez** · **Osward Pacheco**\n"
-                "-# HAPPY THANKSGIVING DAY \n"
+                "### December Area of the Month"
+                "\n**Dirección General · Dirección de las Américas**"
+                "\n**Dirección de Operaciones · Finanzas**"
+                "\n**Recursos Humanos · Asia Business**"
+                "\n\nGracias por su participación en eventos presenciales y por su ardua "
+                "labor en la gestión de negocios durante estos últimos meses. Su trabajo "
+                "ha sido fundamental para el crecimiento y desarrollo de Wings Store."
             ),
             accessory=discord.ui.Thumbnail(
                 f"attachment://{logo_name}",
@@ -2181,7 +2193,7 @@ async def panel(ctx: commands.Context) -> None:
     )
     layout = discord.ui.LayoutView(timeout=None)
     layout.add_item(attendance)
-    layout.add_item(champions)
+    layout.add_item(area_of_the_month)
     layout.add_item(await birthday_card())
     mascot = discord.File(BytesIO(b64decode(UNCLE_MAX_ART)), filename=mascot_name)
     logo = discord.File(BytesIO(b64decode(WNG_LOGO_ART)), filename=logo_name)
